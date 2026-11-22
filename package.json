@@ -69,5 +69,12 @@
     "typescript-eslint": "^8.73.0",
     "vitest": "^5.1.1",
     "zod": "^4.6.7"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ReARCLabs/clawifi-ai-sdk.git"
+  },
+  "bugs": {
+    "url": "https://github.com/ReARCLabs/clawifi-ai-sdk/issues"
   }
 }
