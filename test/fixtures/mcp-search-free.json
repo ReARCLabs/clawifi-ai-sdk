@@ -1,0 +1,86 @@
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"success\": true, \"query\": \"Vercel AI SDK tools registry\", \"provider\": \"free_auto\", \"providers_tried\": [\"searxng_local\", \"ddg_html\"], \"paid_providers_used\": [], \"result_count\": 3, \"results\": [{\"provider\": \"ddg_html\", \"title\": \"AI SDK Tools Registry\", \"url\": \"https://ai-sdk.dev/resources/tools\", \"snippet\": \"Add powerful functionality to your agents with just a few lines of code.\", \"rank\": 1, \"data\": {\"entity_type\": \"SearchResult\", \"source\": \"ddg\"}, \"published_at\": null, \"modified_at\": null}, {\"provider\": \"ddg_html\", \"title\": \"Vercel AI SDK Tools Registry\", \"url\": \"https://ai-sdk-agents.vercel.app/\", \"snippet\": \"A comprehensive collection of ready-to-use AI tools and integrations for the Vercel AI SDK. Features include search capabilities, platform integrations (Discord, Slack, GitHub), and more - all easily installable via shadcn CLI.\", \"rank\": 2, \"data\": {\"entity_type\": \"SearchResult\", \"source\": \"ddg\"}, \"published_at\": null, \"modified_at\": null}, {\"provider\": \"ddg_html\", \"title\": \"AI SDK - vercel.com\", \"url\": \"https://vercel.com/docs/ai-sdk\", \"snippet\": \"The AI SDK is a free, open-source TypeScript library from Vercel for building AI applications and agents. It gives you one API to generate text and structured data, call tools, and stream responses across model providers.\", \"rank\": 3, \"data\": {\"entity_type\": \"SearchResult\", \"source\": \"ddg\"}, \"published_at\": null, \"modified_at\": null}], \"errors\": [{\"code\": \"free_search_provider_skipped\", \"message\": \"searxng_local is not configured (CLAWIFI_SEARXNG_URL)\", \"details\": {\"provider\": \"searxng_local\", \"retryable\": false, \"reason\": \"missing_config\"}}], \"browser_fallback_allowed\": false, \"filters_applied\": {}, \"rate_limited\": [], \"retry_after\": null, \"cache_hit\": false, \"keyless\": {\"daily_limit\": 50, \"requests_per_minute\": 12, \"get_a_key\": \"https://clawifi.qzz.io/signup\"}}"
+      }
+    ],
+    "structuredContent": {
+      "success": true,
+      "query": "Vercel AI SDK tools registry",
+      "provider": "free_auto",
+      "providers_tried": [
+        "searxng_local",
+        "ddg_html"
+      ],
+      "paid_providers_used": [],
+      "result_count": 3,
+      "results": [
+        {
+          "provider": "ddg_html",
+          "title": "AI SDK Tools Registry",
+          "url": "https://ai-sdk.dev/resources/tools",
+          "snippet": "Add powerful functionality to your agents with just a few lines of code.",
+          "rank": 1,
+          "data": {
+            "entity_type": "SearchResult",
+            "source": "ddg"
+          },
+          "published_at": null,
+          "modified_at": null
+        },
+        {
+          "provider": "ddg_html",
+          "title": "Vercel AI SDK Tools Registry",
+          "url": "https://ai-sdk-agents.vercel.app/",
+          "snippet": "A comprehensive collection of ready-to-use AI tools and integrations for the Vercel AI SDK. Features include search capabilities, platform integrations (Discord, Slack, GitHub), and more - all easily installable via shadcn CLI.",
+          "rank": 2,
+          "data": {
+            "entity_type": "SearchResult",
+            "source": "ddg"
+          },
+          "published_at": null,
+          "modified_at": null
+        },
+        {
+          "provider": "ddg_html",
+          "title": "AI SDK - vercel.com",
+          "url": "https://vercel.com/docs/ai-sdk",
+          "snippet": "The AI SDK is a free, open-source TypeScript library from Vercel for building AI applications and agents. It gives you one API to generate text and structured data, call tools, and stream responses across model providers.",
+          "rank": 3,
+          "data": {
+            "entity_type": "SearchResult",
+            "source": "ddg"
+          },
+          "published_at": null,
+          "modified_at": null
+        }
+      ],
+      "errors": [
+        {
+          "code": "free_search_provider_skipped",
+          "message": "searxng_local is not configured (CLAWIFI_SEARXNG_URL)",
+          "details": {
+            "provider": "searxng_local",
+            "retryable": false,
+            "reason": "missing_config"
+          }
+        }
+      ],
+      "browser_fallback_allowed": false,
+      "filters_applied": {},
+      "rate_limited": [],
+      "retry_after": null,
+      "cache_hit": false,
+      "keyless": {
+        "daily_limit": 50,
+        "requests_per_minute": 12,
+        "get_a_key": "https://clawifi.qzz.io/signup"
+      }
+    },
+    "isError": false
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "detail": "Invalid API key",
+  "error": {
+    "code": "http_error",
+    "message": "Invalid API key",
+    "details": {
+      "request_id": "8503dbb6536a479abd87a9fcaa693825"
+    },
+    "retryable": false,
+    "suggested_action": "Provide a valid Clawifi API key and retry.",
+    "request_id": "8503dbb6536a479abd87a9fcaa693825"
+  }
+}
