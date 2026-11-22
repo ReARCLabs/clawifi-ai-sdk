@@ -95,7 +95,9 @@ export function createClient(options: ClawifiOptions = {}): ClawifiClient {
       const text = firstText(result.content);
       if (result.isError === true) {
         const wait = /retry_after=(\d+)/.exec(text)?.[1];
-        throw new ClawifiError(`${text || 'Clawifi keyless call failed.'} ${KEY_HINT}`, wait ? { status: 429, retryAfter: Number(wait) } : {});
+        // the server's own message already names the fix for a limit; add the key hint only when it does not
+        const aboutLimit = /limit|api key/i.test(text) && !text.includes('CLAWIFI_API_KEY');
+        throw new ClawifiError(`${text || 'Clawifi keyless call failed.'}${aboutLimit ? ` ${KEY_HINT}` : ''}`, wait ? { status: 429, retryAfter: Number(wait) } : {});
       }
       const structured = asRecord(result.structuredContent) ?? parseRecord(text);
       if (!structured) throw new ClawifiError('Clawifi keyless call returned no JSON result.');

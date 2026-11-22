@@ -86,8 +86,11 @@ export function webSearch(options: WebSearchOptions = {}): Tool<WebSearchInput, 
  * webFetch
  * ------------------------------------------------------------------------------------------------------------- */
 
+const KEYLESS_CUT_MARK = '[truncated in the playground preview]';
+
 const webFetchInput = z.object({
-  url: z.string().url().describe('The http(s) URL of the page or PDF to read.'),
+  // a plain string, like the query: `format: uri` in a tool schema is refused by some model providers
+  url: z.string().describe('The absolute http(s) URL of the page or PDF to read.'),
   query: z.string().max(500).optional().describe('Optional question. When set, only the passages that answer it are returned.'),
 });
 
@@ -117,7 +120,7 @@ export interface WebFetchOptions extends ClawifiOptions {
  * Reads one URL (page or PDF) as clean markdown, backed by Clawifi `POST /scrape`.
  *
  * With `CLAWIFI_API_KEY` a page costs 1 credit (0 when the page is blocked or empty). Without a key it runs on the
- * keyless tier, which shortens long pages.
+ * keyless tier, which cuts pages at 20,000 characters.
  */
 export function webFetch(options: WebFetchOptions = {}): Tool<WebFetchInput, WebFetchOutput> {
   const client = createClient(options);
@@ -137,7 +140,8 @@ export function webFetch(options: WebFetchOptions = {}): Tool<WebFetchInput, Web
       const metadata = read.record(payload.metadata);
       const title = read.string(metadata?.title);
       const publishedAt = read.string(payload.published_at);
-      const truncated = markdown.length > maxCharacters;
+      // the keyless tier cuts long pages itself and marks them
+      const truncated = markdown.length > maxCharacters || markdown.endsWith(KEYLESS_CUT_MARK);
       return {
         url: read.string(payload.final_url) ?? url,
         ...(title ? { title } : {}),
@@ -154,13 +158,15 @@ export function webFetch(options: WebFetchOptions = {}): Tool<WebFetchInput, Web
  * extract
  * ------------------------------------------------------------------------------------------------------------- */
 
+const FIELD_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+
 const extractInput = z.object({
-  url: z.string().url().describe('The http(s) URL of the page to extract from.'),
+  url: z.string().describe('The absolute http(s) URL of the page to extract from.'),
   preset: z.enum(['article', 'product', 'person', 'company']).optional().describe('A ready-made field set for a common page type.'),
   fields: z
     .array(
       z.object({
-        name: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,63}$/).describe('Field name, such as price or author.'),
+        name: z.string().describe('Field name: letters, digits and underscores, such as price or author_name.'),
         type: z.enum(['string', 'number', 'integer', 'boolean', 'url']).describe('Type of the value.'),
       }),
     )
@@ -197,6 +203,8 @@ export function extract(options: ClawifiOptions = {}): Tool<ExtractInput, Extrac
     inputSchema: extractInput satisfies z.ZodType<ExtractInput>,
     execute: async ({ url, preset, fields }, { abortSignal }): Promise<ExtractOutput> => {
       if (!preset && !fields?.length) throw new ClawifiError('Give a preset or at least one field to extract.');
+      const badName = fields?.find((field) => !FIELD_NAME.test(field.name))?.name;
+      if (badName !== undefined) throw new ClawifiError(`Invalid field name "${badName}": use letters, digits and underscores, starting with a letter.`);
       const schema = Object.fromEntries((fields ?? []).map((field) => [field.name, { type: field.type }]));
       const payload = await client.post('/extract', { url, ...(preset ? { preset } : {}), ...(fields?.length ? { schema } : {}) }, abortSignal);
       return {

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { webSearch } from '../src/index';
+import { webFetch, webSearch } from '../src/index';
 
-// One real keyless call. Off unless CLAWIFI_LIVE=1 (npm run test:live); the keyless tier allows 50 calls a day.
+// Two real keyless calls. Off unless CLAWIFI_LIVE=1 (npm run test:live); the keyless tier allows 50 calls a day.
 describe.skipIf(process.env.CLAWIFI_LIVE !== '1')('live, keyless', () => {
   it('webSearch returns results without an API key', async () => {
     vi.stubEnv('CLAWIFI_API_KEY', '');
@@ -14,5 +14,15 @@ describe.skipIf(process.env.CLAWIFI_LIVE !== '1')('live, keyless', () => {
     expect(results.length).toBeGreaterThan(0);
     expect(results[0]?.url).toMatch(/^https?:\/\//);
     expect(keyless).toBeDefined();
+  }, 60_000);
+
+  it('webFetch reads a page without an API key', async () => {
+    vi.stubEnv('CLAWIFI_API_KEY', '');
+    vi.stubEnv('CLAWIFI_API_BASE', '');
+    const tool = webFetch();
+    const output = (await tool.execute?.({ url: 'https://example.com/' }, { toolCallId: 'live', messages: [] } as never)) as { markdown: string; contentStatus: string };
+    vi.unstubAllEnvs();
+    expect(output.markdown).toContain('Example Domain');
+    expect(typeof output.contentStatus).toBe('string');
   }, 60_000);
 });

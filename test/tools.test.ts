@@ -133,6 +133,19 @@ describe('webFetch', () => {
     expect(output.markdown).toBe('# Example Domain');
   });
 
+  it('without a key: a page the keyless tier cut is reported as truncated', async () => {
+    const markdown = 'long page\n\n[truncated in the playground preview]';
+    const { fetch } = mockFetch({ json: { jsonrpc: '2.0', id: 1, result: { isError: false, structuredContent: { ...scrapeSuccess, formats: { markdown } } } } });
+    const output = await run<{ truncated: boolean }>(webFetch({ fetch }), { url: 'https://example.com/' });
+    expect(output.truncated).toBe(true);
+  });
+
+  it('without a key: an error that is not about a limit gets no key hint', async () => {
+    const { fetch } = mockFetch({ json: { jsonrpc: '2.0', id: 1, result: { isError: true, content: [{ type: 'text', text: 'The target URL is not allowed.' }] } } });
+    const error = (await run(webFetch({ fetch }), { url: 'http://127.0.0.1/' }).catch((e: unknown) => e)) as ClawifiError;
+    expect(error.message).toBe('The target URL is not allowed.');
+  });
+
   it('cuts long pages to maxCharacters and says so', async () => {
     const { fetch } = mockFetch({ json: { ...scrapeSuccess, formats: { markdown: 'x'.repeat(50) } } });
     const output = await run<{ markdown: string; truncated: boolean }>(webFetch({ apiKey: 'k', fetch, maxCharacters: 10 }), { url: 'https://example.com/' });
@@ -165,6 +178,12 @@ describe('extract', () => {
   it('without a key: says a key is needed and sends nothing', async () => {
     const { fetch, calls } = mockFetch({ json: {} });
     await expect(run(extract({ fetch }), { url: 'https://example.com/', preset: 'article' })).rejects.toThrow(/\/extract needs a Clawifi API key/);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('refuses a field name the API would refuse, before anything is sent', async () => {
+    const { fetch, calls } = mockFetch({ json: {} });
+    await expect(run(extract({ apiKey: 'k', fetch }), { url: 'https://example.com/', fields: [{ name: 'unit price', type: 'number' }] })).rejects.toThrow(/Invalid field name "unit price"/);
     expect(calls).toHaveLength(0);
   });
 
@@ -203,6 +222,8 @@ describe('with the AI SDK', () => {
     // the model was offered all three tools, with JSON schemas built from the zod input schemas
     const offered = model.doGenerateCalls[0]?.tools?.map((t) => t.name);
     expect(offered).toEqual(['webSearch', 'webFetch', 'extract']);
+    // no `format` or `pattern` keywords: some providers refuse tool schemas that carry them
+    expect(JSON.stringify(model.doGenerateCalls[0]?.tools)).not.toMatch(/"(format|pattern)"/);
     // the second call carries the tool result
     expect(JSON.stringify(model.doGenerateCalls[1]?.prompt)).toContain('https://ai-sdk.dev/resources/tools');
   });

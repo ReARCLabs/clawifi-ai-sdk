@@ -14,7 +14,7 @@ Search and fetch work without an API key, so you can try the package before you 
 npm install @clawifi/ai-sdk ai zod
 ```
 
-Works with AI SDK 6 and 7, and zod 3.25+ or 4.
+Works with AI SDK 6 and 7, zod 3.25+ or 4, and Node.js 20.3 or later.
 
 ## Usage
 
@@ -59,7 +59,7 @@ Without a key, the tools use the keyless tier:
 | | With a key | Without a key |
 | --- | --- | --- |
 | `webSearch` | up to 20 results, domain and time filters | 3 results, no filters |
-| `webFetch` | full page | long pages are shortened |
+| `webFetch` | full page | pages are cut at 20,000 characters |
 | `extract` | yes | needs a key |
 | Limits | your plan's | 12 calls a minute, 50 a day per address |
 
@@ -98,7 +98,7 @@ A failed call throws a `ClawifiError` with `status`, `code` and `retryAfter` (se
 npm install
 npm run lint && npm run typecheck && npm test
 npm run build
-npm run test:live   # one real keyless search; off by default
+npm run test:live   # two real keyless calls (a search and a page); off by default
 ```
 
 ## License
