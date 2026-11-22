@@ -1,6 +1,6 @@
 import { tool, type Tool } from 'ai';
 import { z } from 'zod';
-import { ClawifiError, createClient, read, SIGNUP_URL, type ClawifiOptions } from './client';
+import { ClawifiError, createClient, KEYLESS_DAILY_LIMIT, read, SIGNUP_URL, type ClawifiOptions } from './client';
 
 /* ----------------------------------------------------------------------------------------------------------------
  * webSearch
@@ -38,7 +38,7 @@ export interface WebSearchOutput {
 }
 
 export interface WebSearchOptions extends ClawifiOptions {
-  /** Results returned when the model does not ask for a number. Default 5. */
+  /** Results returned when the model does not ask for a number: 1 to 20, default 5. Values outside are clamped. */
   maxResults?: number;
 }
 
@@ -46,11 +46,11 @@ export interface WebSearchOptions extends ClawifiOptions {
  * Web search for AI SDK agents, backed by Clawifi.
  *
  * With `CLAWIFI_API_KEY` a search costs 1 credit (0 when nothing is found). Without a key it runs on the keyless
- * tier: 3 results a search, 12 calls a minute and 50 a day per address, no domain or time filters.
+ * tier: 3 results a search, 12 calls a minute and a daily cap per address, no domain or time filters.
  */
 export function webSearch(options: WebSearchOptions = {}): Tool<WebSearchInput, WebSearchOutput> {
   const client = createClient(options);
-  const defaultMax = options.maxResults ?? 5;
+  const defaultMax = clampResults(options.maxResults);
   return tool({
     description:
       'Search the web for current information. Returns ranked results with title, URL and snippet (no page text). Use webFetch to read a result.',
@@ -76,10 +76,22 @@ export function webSearch(options: WebSearchOptions = {}): Tool<WebSearchInput, 
         results: results.slice(0, max),
         ...(client.keyed
           ? {}
-          : { keyless: { note: `No API key: at most 3 results, no domain or time filters, 50 calls a day. Free key: ${SIGNUP_URL}` } }),
+          : { keyless: { note: `No API key: at most 3 results, no domain or time filters, ${dailyLimit(payload)} calls a day. Free key: ${SIGNUP_URL}` } }),
       };
     },
   });
+}
+
+/** The factory's default result count, as an integer from 1 to 20 (the range the input schema allows the model). */
+function clampResults(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value)) return 5;
+  return Math.min(20, Math.max(1, Math.trunc(value)));
+}
+
+/** The keyless daily cap the server reports with a result, or the package's constant when it does not. */
+function dailyLimit(payload: Record<string, unknown>): number {
+  const sent = read.record(payload.keyless)?.daily_limit;
+  return typeof sent === 'number' && Number.isFinite(sent) && sent > 0 ? sent : KEYLESS_DAILY_LIMIT;
 }
 
 /* ----------------------------------------------------------------------------------------------------------------
@@ -119,8 +131,9 @@ export interface WebFetchOptions extends ClawifiOptions {
 /**
  * Reads one URL (page or PDF) as clean markdown, backed by Clawifi `POST /scrape`.
  *
- * With `CLAWIFI_API_KEY` a page costs 1 credit (0 when the page is blocked or empty). Without a key it runs on the
- * keyless tier, which cuts pages at 20,000 characters.
+ * With `CLAWIFI_API_KEY` a page costs 1 credit, 2 for a PDF of up to 50 pages, and 3 when plain HTTP fails and the
+ * page is read in a browser (0 when the page is blocked or empty; see https://clawifi.dev/pricing). Without a key it
+ * runs on the keyless tier, which cuts pages at 20,000 characters.
  */
 export function webFetch(options: WebFetchOptions = {}): Tool<WebFetchInput, WebFetchOutput> {
   const client = createClient(options);
@@ -193,7 +206,8 @@ export interface ExtractOutput {
 
 /**
  * Structured data from one URL, backed by Clawifi `POST /extract`. The extraction is deterministic (selectors,
- * structured data and patterns, no LLM) and costs 1 credit. Needs `CLAWIFI_API_KEY`.
+ * structured data and patterns, no LLM) and costs 1 credit, or 3 when plain HTTP fails and the page is read in a
+ * browser (see https://clawifi.dev/pricing). Needs `CLAWIFI_API_KEY`.
  */
 export function extract(options: ClawifiOptions = {}): Tool<ExtractInput, ExtractOutput> {
   const client = createClient(options);

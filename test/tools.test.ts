@@ -65,6 +65,7 @@ describe('webSearch', () => {
     expect(output.results).toHaveLength(3);
     expect(output.results[0]).toEqual({ title: 'AI SDK Tools Registry', url: 'https://ai-sdk.dev/resources/tools', snippet: 'Add powerful functionality to your agents with just a few lines of code.' });
     expect(output.keyless?.note).toContain('utm_source=ai-sdk');
+    expect(output.keyless?.note).toContain('50 calls a day');
   });
 
   it('without a key: falls back to the text content when structuredContent is absent', async () => {
@@ -80,11 +81,55 @@ describe('webSearch', () => {
     expect(error).toBeInstanceOf(ClawifiError);
     expect((error as ClawifiError).retryAfter).toBe(41);
     expect((error as ClawifiError).message).toContain('CLAWIFI_API_KEY');
+    expect((error as ClawifiError).status).toBe(429);
   });
 
   it('without a key: the sign-in challenge (401) becomes a daily-limit error', async () => {
     const { fetch } = mockFetch({ status: 401, json: {} });
-    await expect(run(webSearch({ fetch }), { query: 'x' })).rejects.toThrow(/keyless limit reached/);
+    const error = (await run(webSearch({ fetch }), { query: 'x' }).catch((e: unknown) => e)) as ClawifiError;
+    expect(error.status).toBe(401);
+    expect(error.message).toMatch(/keyless limit reached \(50 calls a day per address\)/);
+    expect(error.message).toContain('CLAWIFI_API_KEY');
+  });
+
+  it('without a key: a 401 whose body explains the limit uses the server text', async () => {
+    const { fetch } = mockFetch({ status: 401, json: { error: { message: 'Keyless daily limit of 40 calls reached for this address.' } } });
+    const error = (await run(webSearch({ fetch }), { query: 'x' }).catch((e: unknown) => e)) as ClawifiError;
+    expect(error.status).toBe(401);
+    expect(error.message).toContain('daily limit of 40 calls');
+    expect(error.message).not.toContain('50 calls');
+  });
+
+  it('without a key: losing the race for the last call of the day (tool error, HTTP 200) is a 401', async () => {
+    const text = 'Keyless daily limit reached for this address. Sign in for more.';
+    const { fetch } = mockFetch({ json: { jsonrpc: '2.0', id: 1, result: { isError: true, content: [{ type: 'text', text }] } } });
+    const error = (await run(webSearch({ fetch }), { query: 'x' }).catch((e: unknown) => e)) as ClawifiError;
+    expect(error).toBeInstanceOf(ClawifiError);
+    expect(error.status).toBe(401);
+    expect(error.message).toContain(text);
+    expect(error.message).toContain('CLAWIFI_API_KEY');
+  });
+
+  it('without a key: losing the race as a JSON-RPC error is a 401 too', async () => {
+    const { fetch } = mockFetch({ json: { jsonrpc: '2.0', id: 1, error: { code: -32001, message: 'Daily keyless quota used up; sign in to continue' } } });
+    const error = (await run(webFetch({ fetch }), { url: 'https://example.com/' }).catch((e: unknown) => e)) as ClawifiError;
+    expect(error.status).toBe(401);
+    expect(error.message).toMatch(/^Clawifi keyless call failed: Daily keyless quota used up/);
+  });
+
+  it('without a key: retry_after on an error that is not a rate limit keeps retryAfter but gets no 429', async () => {
+    const { fetch } = mockFetch({ json: { jsonrpc: '2.0', id: 1, result: { isError: true, content: [{ type: 'text', text: 'Upstream search engine unavailable retry_after=5' }] } } });
+    const error = (await run(webSearch({ fetch }), { query: 'x' }).catch((e: unknown) => e)) as ClawifiError;
+    expect(error.retryAfter).toBe(5);
+    expect(error.status).toBeUndefined();
+    expect(error.message).not.toContain('CLAWIFI_API_KEY');
+  });
+
+  it('without a key: the keyless note uses the daily limit the server reports', async () => {
+    const structuredContent = { ...mcpSearch.result.structuredContent, keyless: { daily_limit: 30 } };
+    const { fetch } = mockFetch({ json: { jsonrpc: '2.0', id: 1, result: { isError: false, structuredContent } } });
+    const output = await run<{ keyless?: { note: string } }>(webSearch({ fetch }), { query: 'x' });
+    expect(output.keyless?.note).toContain('30 calls a day');
   });
 
   it('a 401 from the API names the fix and never echoes the key', async () => {
@@ -109,6 +154,58 @@ describe('webSearch', () => {
       throw new TypeError('fetch failed');
     }) as unknown as typeof globalThis.fetch;
     await expect(run(webSearch({ apiKey: 'k', fetch }), { query: 'x' })).rejects.toThrow(/Clawifi request to \/search\/free failed: fetch failed/);
+  });
+
+  it('redacts hyphenated keys and OAuth keys that an error message echoes', async () => {
+    const echo = 'Invalid API key clawifi_live_abc-SECRETPART and clawifi_oauthkey_xyz-OAUTHPART and clawifi_test_t_1-TESTPART';
+    const { fetch } = mockFetch({ status: 401, json: { error: { code: 'http_error', message: echo } } });
+    const error = (await run(webSearch({ apiKey: 'clawifi_live_abc-SECRETPART', fetch }), { query: 'x' }).catch((e: unknown) => e)) as ClawifiError;
+    expect(error.message).toContain('clawifi_live_***');
+    expect(error.message).toContain('clawifi_oauthkey_***');
+    expect(error.message).toContain('clawifi_test_***');
+    expect(error.message).not.toMatch(/SECRETPART|OAUTHPART|TESTPART|abc|xyz/);
+  });
+
+  it('clamps the factory maxResults to 1..20', async () => {
+    for (const [given, sent] of [[100, 20], [0, 1], [-3, 1], [7.9, 7], [Number.NaN, 5]] as const) {
+      const { fetch, calls } = mockFetch({ json: searchSuccess });
+      await run(webSearch({ apiKey: 'k', fetch, maxResults: given }), { query: 'x' });
+      expect(calls[0]?.body.max_results).toBe(sent);
+    }
+  });
+
+  it('a timeout while the body is read becomes a ClawifiError timeout', async () => {
+    const fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const signal = init?.signal as AbortSignal;
+      // headers arrive at once; the body never does, so only the timeout can end text()
+      const response = new Response('{}', { status: 200 });
+      Object.defineProperty(response, 'text', {
+        value: () => new Promise<string>((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true })),
+      });
+      return response;
+    }) as unknown as typeof globalThis.fetch;
+    const error = await run(webSearch({ apiKey: 'k', fetch, timeoutMs: 20 }), { query: 'x' }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ClawifiError);
+    expect((error as ClawifiError).message).toMatch(/Clawifi request to \/search\/free failed: timed out after 20 ms/);
+  });
+
+  it("the caller's own abort during the body read is passed through, not wrapped", async () => {
+    const controller = new AbortController();
+    const fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const signal = init?.signal as AbortSignal;
+      const response = new Response('{}', { status: 200 });
+      Object.defineProperty(response, 'text', {
+        value: () => {
+          setTimeout(() => controller.abort(new Error('stopped by caller')), 5);
+          return new Promise<string>((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+        },
+      });
+      return response;
+    }) as unknown as typeof globalThis.fetch;
+    const execute = webSearch({ apiKey: 'k', fetch, timeoutMs: 10_000 }).execute as (input: unknown, options: unknown) => Promise<unknown>;
+    const error = await execute({ query: 'x' }, { toolCallId: 'call_1', messages: [], abortSignal: controller.signal }).catch((e: unknown) => e);
+    expect(error).not.toBeInstanceOf(ClawifiError);
+    expect((error as Error).message).toBe('stopped by caller');
   });
 
   it('refuses a key with whitespace before anything is sent', () => {

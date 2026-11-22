@@ -52,7 +52,7 @@ const tools = {
 export CLAWIFI_API_KEY=clawifi_live_...
 ```
 
-A free account has 1,000 credits a month, no card needed: [get a key](https://clawifi.dev/?utm_source=ai-sdk&utm_medium=integration&utm_campaign=ai-sdk-tools). A search costs 1 credit, a page 1 credit, an extraction 1 credit. A search that finds nothing and a page that is blocked or empty cost 0.
+A free account has 1,000 credits a month, no card needed: [get a key](https://clawifi.dev/?utm_source=ai-sdk&utm_medium=integration&utm_campaign=ai-sdk-tools). A search costs 1 credit, a page 1 credit (2 for a PDF of up to 50 pages), an extraction 1 credit. A page or extraction that plain HTTP cannot read is read in a browser and costs 3. A search that finds nothing and a page that is blocked or empty cost 0. Full table: [clawifi.dev/pricing](https://clawifi.dev/pricing).
 
 Without a key, the tools use the keyless tier:
 
@@ -76,7 +76,7 @@ Every tool takes these:
 | `timeoutMs` | `30000` | Request timeout. |
 | `fetch` | global `fetch` | A custom `fetch`, for tests or proxies. |
 
-`webSearch` also takes `maxResults` (default 5, used when the model does not ask for a number). `webFetch` also takes `maxCharacters` (default 20,000; longer pages are cut and marked `truncated: true`).
+`webSearch` also takes `maxResults` (1 to 20, default 5, used when the model does not ask for a number; values outside are clamped). `webFetch` also takes `maxCharacters` (default 20,000; longer pages are cut and marked `truncated: true`).
 
 ## What the model sees
 
