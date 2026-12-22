@@ -1,6 +1,6 @@
 import { tool, type Tool } from 'ai';
 import { z } from 'zod';
-import { ClawifiError, createClient, KEYLESS_DAILY_LIMIT, read, SIGNUP_URL, type ClawifiOptions } from './client';
+import { ClawifiError, createClient, read, type ClawifiOptions } from './client';
 
 /* ----------------------------------------------------------------------------------------------------------------
  * webSearch
@@ -33,8 +33,6 @@ export interface WebSearchResult {
 export interface WebSearchOutput {
   query: string;
   results: WebSearchResult[];
-  /** Set when the call ran without an API key: at most 3 results, and `includeDomains` and `timeRange` are not applied. */
-  keyless?: { note: string };
 }
 
 export interface WebSearchOptions extends ClawifiOptions {
@@ -45,8 +43,7 @@ export interface WebSearchOptions extends ClawifiOptions {
 /**
  * Web search for AI SDK agents, backed by Clawifi.
  *
- * With `CLAWIFI_API_KEY` a search costs 1 credit (0 when nothing is found). Without a key it runs on the keyless
- * tier: 3 results a search, 12 calls a minute and a daily cap per address, no domain or time filters.
+ * Needs `CLAWIFI_API_KEY`. A search costs 1 credit (0 when nothing is found).
  */
 export function webSearch(options: WebSearchOptions = {}): Tool<WebSearchInput, WebSearchOutput> {
   const client = createClient(options);
@@ -57,13 +54,11 @@ export function webSearch(options: WebSearchOptions = {}): Tool<WebSearchInput, 
     inputSchema: webSearchInput satisfies z.ZodType<WebSearchInput>,
     execute: async ({ query, maxResults, includeDomains, timeRange }, { abortSignal }): Promise<WebSearchOutput> => {
       const max = maxResults ?? defaultMax;
-      const payload = client.keyed
-        ? await client.post(
-            '/search/free',
-            { query, max_results: max, ...(includeDomains?.length ? { include_domains: includeDomains } : {}), ...(timeRange ? { time_range: timeRange } : {}) },
-            abortSignal,
-          )
-        : await client.keyless('search_free', { query, max_results: Math.min(max, 3) }, abortSignal);
+      const payload = await client.post(
+        '/search/free',
+        { query, max_results: max, ...(includeDomains?.length ? { include_domains: includeDomains } : {}), ...(timeRange ? { time_range: timeRange } : {}) },
+        abortSignal,
+      );
       const results = read.array(payload.results).flatMap((row): WebSearchResult[] => {
         const item = read.record(row);
         const url = read.string(item?.url);
@@ -71,13 +66,7 @@ export function webSearch(options: WebSearchOptions = {}): Tool<WebSearchInput, 
         const publishedAt = read.string(item.published_at) ?? read.string(item.modified_at);
         return [{ title: read.string(item.title) ?? url, url, snippet: read.string(item.snippet) ?? '', ...(publishedAt ? { publishedAt } : {}) }];
       });
-      return {
-        query,
-        results: results.slice(0, max),
-        ...(client.keyed
-          ? {}
-          : { keyless: { note: `No API key: at most 3 results, no domain or time filters, ${dailyLimit(payload)} calls a day. Free key: ${SIGNUP_URL}` } }),
-      };
+      return { query, results: results.slice(0, max) };
     },
   });
 }
@@ -88,17 +77,9 @@ function clampResults(value: number | undefined): number {
   return Math.min(20, Math.max(1, Math.trunc(value)));
 }
 
-/** The keyless daily cap the server reports with a result, or the package's constant when it does not. */
-function dailyLimit(payload: Record<string, unknown>): number {
-  const sent = read.record(payload.keyless)?.daily_limit;
-  return typeof sent === 'number' && Number.isFinite(sent) && sent > 0 ? sent : KEYLESS_DAILY_LIMIT;
-}
-
 /* ----------------------------------------------------------------------------------------------------------------
  * webFetch
  * ------------------------------------------------------------------------------------------------------------- */
-
-const KEYLESS_CUT_MARK = '[truncated in the playground preview]';
 
 const webFetchInput = z.object({
   // a plain string, like the query: `format: uri` in a tool schema is refused by some model providers
@@ -131,9 +112,8 @@ export interface WebFetchOptions extends ClawifiOptions {
 /**
  * Reads one URL (page or PDF) as clean markdown, backed by Clawifi `POST /scrape`.
  *
- * With `CLAWIFI_API_KEY` a page costs 1 credit, 2 for a PDF of up to 50 pages, and 3 when plain HTTP fails and the
- * page is read in a browser (0 when the page is blocked or empty; see https://clawifi.dev/pricing). Without a key it
- * runs on the keyless tier, which cuts pages at 20,000 characters.
+ * Needs `CLAWIFI_API_KEY`. A page costs 1 credit, 2 for a PDF of up to 50 pages, and 3 when plain HTTP fails and the
+ * page is read in a browser (0 when the page is blocked or empty; see https://clawifi.dev/pricing).
  */
 export function webFetch(options: WebFetchOptions = {}): Tool<WebFetchInput, WebFetchOutput> {
   const client = createClient(options);
@@ -144,7 +124,7 @@ export function webFetch(options: WebFetchOptions = {}): Tool<WebFetchInput, Web
     inputSchema: webFetchInput satisfies z.ZodType<WebFetchInput>,
     execute: async ({ url, query }, { abortSignal }): Promise<WebFetchOutput> => {
       const body = { url, formats: ['markdown'], ...(query?.trim() ? { query: query.trim() } : {}) };
-      const payload = client.keyed ? await client.post('/scrape', body, abortSignal) : await client.keyless('scrape_url', body, abortSignal);
+      const payload = await client.post('/scrape', body, abortSignal);
       const markdown = read.record(payload.formats)?.markdown;
       if (typeof markdown !== 'string') {
         const first = read.record(read.array(payload.errors)[0]);
@@ -153,8 +133,7 @@ export function webFetch(options: WebFetchOptions = {}): Tool<WebFetchInput, Web
       const metadata = read.record(payload.metadata);
       const title = read.string(metadata?.title);
       const publishedAt = read.string(payload.published_at);
-      // the keyless tier cuts long pages itself and marks them
-      const truncated = markdown.length > maxCharacters || markdown.endsWith(KEYLESS_CUT_MARK);
+      const truncated = markdown.length > maxCharacters;
       return {
         url: read.string(payload.final_url) ?? url,
         ...(title ? { title } : {}),
@@ -248,8 +227,7 @@ export type ClawifiTools = {
 /**
  * Every Clawifi tool, ready for `generateText({ tools: clawifiTools() })`.
  *
- * `webSearch` and `webFetch` work without an API key; `extract` answers with a "set CLAWIFI_API_KEY" error until
- * one is set.
+ * Every tool needs `CLAWIFI_API_KEY`; until one is set, a call answers with an error that says so.
  */
 export function clawifiTools(options: ClawifiToolsOptions = {}): ClawifiTools {
   return { webSearch: webSearch(options), webFetch: webFetch(options), extract: extract(options) };

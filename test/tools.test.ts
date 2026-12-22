@@ -3,7 +3,6 @@ import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClawifiError, clawifiTools, extract, webFetch, webSearch } from '../src/index';
 import extractSuccess from './fixtures/extract.success.json';
-import mcpSearch from './fixtures/mcp-search-free.json';
 import rest401 from './fixtures/rest-401.json';
 import scrapeError from './fixtures/scrape.error.json';
 import scrapeSuccess from './fixtures/scrape.success.json';
@@ -55,81 +54,15 @@ describe('webSearch', () => {
     expect(calls[0]?.headers.Authorization).toBe('Bearer clawifi_test_env');
   });
 
-  it('without a key: one stateless tools/call to /mcp, no Authorization, results marked keyless', async () => {
-    const { fetch, calls } = mockFetch({ json: mcpSearch });
-    const output = await run<{ results: unknown[]; keyless?: { note: string } }>(webSearch({ fetch }), { query: 'Vercel AI SDK tools registry', maxResults: 10, timeRange: 'day' });
-    expect(calls).toHaveLength(1);
-    expect(calls[0]?.url).toBe('https://api.clawifi.dev/mcp');
-    expect(calls[0]?.headers.Authorization).toBeUndefined();
-    expect(calls[0]?.body).toEqual({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'search_free', arguments: { query: 'Vercel AI SDK tools registry', max_results: 3 } } });
-    expect(output.results).toHaveLength(3);
-    expect(output.results[0]).toEqual({ title: 'AI SDK Tools Registry', url: 'https://ai-sdk.dev/resources/tools', snippet: 'Add powerful functionality to your agents with just a few lines of code.' });
-    expect(output.keyless?.note).toContain('utm_source=ai-sdk');
-    expect(output.keyless?.note).toContain('50 calls a day');
-  });
-
-  it('without a key: falls back to the text content when structuredContent is absent', async () => {
-    const result = { isError: false, content: mcpSearch.result.content };
-    const { fetch } = mockFetch({ json: { ...mcpSearch, result } });
-    const output = await run<{ results: unknown[] }>(webSearch({ fetch }), { query: 'x' });
-    expect(output.results).toHaveLength(3);
-  });
-
-  it('without a key: a tool error carries retry_after and the signup link', async () => {
-    const { fetch } = mockFetch({ json: { jsonrpc: '2.0', id: 1, result: { isError: true, content: [{ type: 'text', text: 'Keyless limit reached (Demo rate limit exceeded) retry_after=41' }] } } });
-    const error = await run(webSearch({ fetch }), { query: 'x' }).catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(ClawifiError);
-    expect((error as ClawifiError).retryAfter).toBe(41);
-    expect((error as ClawifiError).message).toContain('CLAWIFI_API_KEY');
-    expect((error as ClawifiError).status).toBe(429);
-  });
-
-  it('without a key: the sign-in challenge (401) becomes a daily-limit error', async () => {
-    const { fetch } = mockFetch({ status: 401, json: {} });
-    const error = (await run(webSearch({ fetch }), { query: 'x' }).catch((e: unknown) => e)) as ClawifiError;
-    expect(error.status).toBe(401);
-    expect(error.message).toMatch(/keyless limit reached \(50 calls a day per address\)/);
-    expect(error.message).toContain('CLAWIFI_API_KEY');
-  });
-
-  it('without a key: a 401 whose body explains the limit uses the server text', async () => {
-    const { fetch } = mockFetch({ status: 401, json: { error: { message: 'Keyless daily limit of 40 calls reached for this address.' } } });
-    const error = (await run(webSearch({ fetch }), { query: 'x' }).catch((e: unknown) => e)) as ClawifiError;
-    expect(error.status).toBe(401);
-    expect(error.message).toContain('daily limit of 40 calls');
-    expect(error.message).not.toContain('50 calls');
-  });
-
-  it('without a key: losing the race for the last call of the day (tool error, HTTP 200) is a 401', async () => {
-    const text = 'Keyless daily limit reached for this address. Sign in for more.';
-    const { fetch } = mockFetch({ json: { jsonrpc: '2.0', id: 1, result: { isError: true, content: [{ type: 'text', text }] } } });
-    const error = (await run(webSearch({ fetch }), { query: 'x' }).catch((e: unknown) => e)) as ClawifiError;
-    expect(error).toBeInstanceOf(ClawifiError);
-    expect(error.status).toBe(401);
-    expect(error.message).toContain(text);
-    expect(error.message).toContain('CLAWIFI_API_KEY');
-  });
-
-  it('without a key: losing the race as a JSON-RPC error is a 401 too', async () => {
-    const { fetch } = mockFetch({ json: { jsonrpc: '2.0', id: 1, error: { code: -32001, message: 'Daily keyless quota used up; sign in to continue' } } });
-    const error = (await run(webFetch({ fetch }), { url: 'https://example.com/' }).catch((e: unknown) => e)) as ClawifiError;
-    expect(error.status).toBe(401);
-    expect(error.message).toMatch(/^Clawifi keyless call failed: Daily keyless quota used up/);
-  });
-
-  it('without a key: retry_after on an error that is not a rate limit keeps retryAfter but gets no 429', async () => {
-    const { fetch } = mockFetch({ json: { jsonrpc: '2.0', id: 1, result: { isError: true, content: [{ type: 'text', text: 'Upstream search engine unavailable retry_after=5' }] } } });
-    const error = (await run(webSearch({ fetch }), { query: 'x' }).catch((e: unknown) => e)) as ClawifiError;
-    expect(error.retryAfter).toBe(5);
-    expect(error.status).toBeUndefined();
-    expect(error.message).not.toContain('CLAWIFI_API_KEY');
-  });
-
-  it('without a key: the keyless note uses the daily limit the server reports', async () => {
-    const structuredContent = { ...mcpSearch.result.structuredContent, keyless: { daily_limit: 30 } };
-    const { fetch } = mockFetch({ json: { jsonrpc: '2.0', id: 1, result: { isError: false, structuredContent } } });
-    const output = await run<{ keyless?: { note: string } }>(webSearch({ fetch }), { query: 'x' });
-    expect(output.keyless?.note).toContain('30 calls a day');
+  it('without a key: says a key is needed and sends nothing', async () => {
+    const { fetch, calls } = mockFetch({ json: {} });
+    for (const call of [run(webSearch({ fetch }), { query: 'x' }), run(webFetch({ fetch, apiKey: '  ' }), { url: 'https://example.com/' })]) {
+      const error = (await call.catch((e: unknown) => e)) as ClawifiError;
+      expect(error).toBeInstanceOf(ClawifiError);
+      expect(error.status).toBe(401);
+      expect(error.message).toContain('Set CLAWIFI_API_KEY (a free account has 1,000 credits a month');
+    }
+    expect(calls).toHaveLength(0);
   });
 
   it('a 401 from the API names the fix and never echoes the key', async () => {
@@ -222,27 +155,6 @@ describe('webFetch', () => {
     expect(output).toEqual({ url: 'https://example.com/', title: 'Example Domain', markdown: '# Example Domain', contentStatus: 'ok', truncated: false });
   });
 
-  it('without a key: scrape_url over /mcp', async () => {
-    const { fetch, calls } = mockFetch({ json: { jsonrpc: '2.0', id: 1, result: { isError: false, structuredContent: { ...scrapeSuccess, keyless: { daily_limit: 50 } } } } });
-    const output = await run<{ markdown: string }>(webFetch({ fetch }), { url: 'https://example.com/' });
-    expect(calls[0]?.url).toBe('https://api.clawifi.dev/mcp');
-    expect(calls[0]?.body.params).toEqual({ name: 'scrape_url', arguments: { url: 'https://example.com/', formats: ['markdown'] } });
-    expect(output.markdown).toBe('# Example Domain');
-  });
-
-  it('without a key: a page the keyless tier cut is reported as truncated', async () => {
-    const markdown = 'long page\n\n[truncated in the playground preview]';
-    const { fetch } = mockFetch({ json: { jsonrpc: '2.0', id: 1, result: { isError: false, structuredContent: { ...scrapeSuccess, formats: { markdown } } } } });
-    const output = await run<{ truncated: boolean }>(webFetch({ fetch }), { url: 'https://example.com/' });
-    expect(output.truncated).toBe(true);
-  });
-
-  it('without a key: an error that is not about a limit gets no key hint', async () => {
-    const { fetch } = mockFetch({ json: { jsonrpc: '2.0', id: 1, result: { isError: true, content: [{ type: 'text', text: 'The target URL is not allowed.' }] } } });
-    const error = (await run(webFetch({ fetch }), { url: 'http://127.0.0.1/' }).catch((e: unknown) => e)) as ClawifiError;
-    expect(error.message).toBe('The target URL is not allowed.');
-  });
-
   it('cuts long pages to maxCharacters and says so', async () => {
     const { fetch } = mockFetch({ json: { ...scrapeSuccess, formats: { markdown: 'x'.repeat(50) } } });
     const output = await run<{ markdown: string; truncated: boolean }>(webFetch({ apiKey: 'k', fetch, maxCharacters: 10 }), { url: 'https://example.com/' });
@@ -295,7 +207,7 @@ describe('with the AI SDK', () => {
   const usage = { inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined }, outputTokens: { total: 1, text: 1, reasoning: undefined } };
 
   it('generateText calls webSearch and gives its result back to the model (the registry example, with a mock model)', async () => {
-    const { fetch, calls } = mockFetch({ json: mcpSearch });
+    const { fetch, calls } = mockFetch({ json: searchSuccess });
     const model = new MockLanguageModelV4({
       doGenerate: [
         {
@@ -310,7 +222,7 @@ describe('with the AI SDK', () => {
     const { text, steps } = await generateText({
       model,
       prompt: 'Where is the AI SDK tools registry?',
-      tools: clawifiTools({ fetch }),
+      tools: clawifiTools({ apiKey: 'k', fetch }),
       stopWhen: isStepCount(3),
     });
     expect(text).toBe('The registry lives at ai-sdk.dev/resources/tools.');
@@ -322,7 +234,7 @@ describe('with the AI SDK', () => {
     // no `format` or `pattern` keywords: some providers refuse tool schemas that carry them
     expect(JSON.stringify(model.doGenerateCalls[0]?.tools)).not.toMatch(/"(format|pattern)"/);
     // the second call carries the tool result
-    expect(JSON.stringify(model.doGenerateCalls[1]?.prompt)).toContain('https://ai-sdk.dev/resources/tools');
+    expect(JSON.stringify(model.doGenerateCalls[1]?.prompt)).toContain('https://example.com/result');
   });
 
   it('a failing tool reaches the model as a tool error, not a crash', async () => {

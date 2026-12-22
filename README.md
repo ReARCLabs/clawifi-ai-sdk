@@ -6,7 +6,7 @@
 - `webFetch`: one page or PDF as clean markdown, or only the passages that answer a question.
 - `extract`: structured fields from a page, with a confidence score. Deterministic, no LLM call.
 
-Search and fetch work without an API key, so you can try the package before you sign up.
+Every tool needs a Clawifi API key. A free account has 1,000 credits a month, no card needed.
 
 ## Install
 
@@ -54,17 +54,6 @@ export CLAWIFI_API_KEY=clawifi_live_...
 
 A free account has 1,000 credits a month, no card needed: [get a key](https://clawifi.dev/?utm_source=ai-sdk&utm_medium=integration&utm_campaign=ai-sdk-tools). A search costs 1 credit, a page 1 credit (2 for a PDF of up to 50 pages), an extraction 1 credit. A page or extraction that plain HTTP cannot read is read in a browser and costs 3. A search that finds nothing and a page that is blocked or empty cost 0. Full table: [clawifi.dev/pricing](https://clawifi.dev/pricing).
 
-Without a key, the tools use the keyless tier:
-
-| | With a key | Without a key |
-| --- | --- | --- |
-| `webSearch` | up to 20 results, domain and time filters | 3 results, no filters |
-| `webFetch` | full page | pages are cut at 20,000 characters |
-| `extract` | yes | needs a key |
-| Limits | your plan's | 12 calls a minute, 50 a day per address |
-
-A keyless search result carries a `keyless.note` field, so the model knows the filters were not applied.
-
 ## Options
 
 Every tool takes these:
@@ -98,7 +87,7 @@ A failed call throws a `ClawifiError` with `status`, `code` and `retryAfter` (se
 npm install
 npm run lint && npm run typecheck && npm test
 npm run build
-npm run test:live   # two real keyless calls (a search and a page); off by default
+npm run test:live   # two real calls with your CLAWIFI_API_KEY (a search and a page, 2 credits); off by default
 ```
 
 ## License
