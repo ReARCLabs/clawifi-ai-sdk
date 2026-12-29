@@ -1,6 +1,6 @@
 import { tool, type Tool } from 'ai';
 import { z } from 'zod';
-import { ClawifiError, createClient, read, type ClawifiOptions } from './client';
+import { assertWorked, ClawifiError, createClient, read, type ClawifiOptions } from './client';
 
 /* ----------------------------------------------------------------------------------------------------------------
  * webSearch
@@ -66,6 +66,7 @@ export function webSearch(options: WebSearchOptions = {}): Tool<WebSearchInput, 
         const publishedAt = read.string(item.published_at) ?? read.string(item.modified_at);
         return [{ title: read.string(item.title) ?? url, url, snippet: read.string(item.snippet) ?? '', ...(publishedAt ? { publishedAt } : {}) }];
       });
+      if (!results.length) assertWorked(payload, 'search');
       return { query, results: results.slice(0, max) };
     },
   });
@@ -200,9 +201,11 @@ export function extract(options: ClawifiOptions = {}): Tool<ExtractInput, Extrac
       if (badName !== undefined) throw new ClawifiError(`Invalid field name "${badName}": use letters, digits and underscores, starting with a letter.`);
       const schema = Object.fromEntries((fields ?? []).map((field) => [field.name, { type: field.type }]));
       const payload = await client.post('/extract', { url, ...(preset ? { preset } : {}), ...(fields?.length ? { schema } : {}) }, abortSignal);
+      const data = read.record(payload.data) ?? {};
+      if (!Object.keys(data).length) assertWorked(payload, `extraction from ${url}`);
       return {
         url: read.string(payload.url) ?? url,
-        data: read.record(payload.data) ?? {},
+        data,
         confidence: typeof payload.confidence === 'number' ? payload.confidence : 0,
         valid: read.record(payload.validation)?.valid !== false,
       };

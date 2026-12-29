@@ -82,6 +82,64 @@ describe('webSearch', () => {
     expect(error.message).toContain('Retry after 12 s');
   });
 
+  it.each([
+    ['a 429 with a short wait', { status: 429, headers: { 'Retry-After': '0.01' }, json: { error: { code: 'rate_limited', message: 'Slow down' } } }],
+    ['a gateway page', { status: 502, headers: { 'Retry-After': '0.01' }, json: '<html>' }],
+    ['a 503', { status: 503, headers: { 'Retry-After': '0.01' }, json: { error: { code: 'busy', message: 'Busy' } } }],
+    ['the first attempt still running', { status: 409, headers: { 'Retry-After': '0.01' }, json: { error: { code: 'idempotency_key_in_progress', message: 'Running' } } }],
+  ])('%s is tried again with the same Idempotency-Key', async (_name, failure) => {
+    const { fetch, calls } = mockFetch(failure, { json: searchSuccess });
+    const tool = webSearch({ apiKey: 'k', fetch });
+    expect(await run<{ results: unknown[] }>(tool, { query: 'x' })).toMatchObject({ results: [{ title: 'Example result' }] });
+    await run(tool, { query: 'x' });
+    const keys = calls.map((call) => call.headers['Idempotency-Key']);
+    expect(keys[0]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]); // the next call is another call
+  });
+
+  it('gives up after three attempts, and never repeats a refusal or a page that took too long', async () => {
+    const wait = { 'Retry-After': '0.01' };
+    for (const [answer, attempts] of [
+      [{ status: 503, headers: wait, json: {} }, 3],
+      [{ status: 422, headers: wait, json: {} }, 1],
+      [{ status: 504, headers: wait, json: { error: { code: 'fetch_timeout', message: 'Too slow' } } }, 1],
+    ] as const) {
+      const { fetch, calls } = mockFetch(answer);
+      await expect(run(webSearch({ apiKey: 'k', fetch }), { query: 'x' })).rejects.toBeInstanceOf(ClawifiError);
+      expect(calls).toHaveLength(attempts);
+    }
+  });
+
+  it("the caller's abort ends the wait before a retry", async () => {
+    const { fetch, calls } = mockFetch({ status: 503, headers: { 'Retry-After': '9' }, json: {} });
+    const controller = new AbortController();
+    const execute = webSearch({ apiKey: 'k', fetch }).execute as (input: unknown, options: unknown) => Promise<unknown>;
+    setTimeout(() => controller.abort(new Error('stopped by caller')), 20);
+    await expect(execute({ query: 'x' }, { toolCallId: 'c', messages: [], abortSignal: controller.signal })).rejects.toThrow('stopped by caller');
+    expect(calls).toHaveLength(1);
+  });
+
+  it('a 402 names the pricing page, not the key', async () => {
+    const { fetch } = mockFetch({ status: 402, json: { error: { code: 'insufficient_credits', message: 'needed 1, balance 0' } } });
+    const error = (await run(webSearch({ apiKey: 'k', fetch }), { query: 'x' }).catch((e: unknown) => e)) as ClawifiError;
+    expect(error.message).toContain('needed 1, balance 0 Add credits');
+    expect(error.message).toContain('https://clawifi.dev/pricing');
+    expect(error.message).not.toContain('CLAWIFI_API_KEY');
+  });
+
+  it('a failed search is an error; a search that found nothing is an empty list', async () => {
+    const failed = mockFetch({ json: { success: false, results: [], errors: [{ code: 'free_search_provider_failed', message: 'No search engine answered' }] } });
+    const error = (await run(webSearch({ apiKey: 'k', fetch: failed.fetch }), { query: 'x' }).catch((e: unknown) => e)) as ClawifiError;
+    expect(error).toBeInstanceOf(ClawifiError);
+    expect(error.message).toBe('Clawifi search failed: No search engine answered');
+    expect(error.code).toBe('free_search_provider_failed');
+    const page = mockFetch({ json: '<html>' });
+    await expect(run(webSearch({ apiKey: 'k', fetch: page.fetch }), { query: 'x' })).rejects.toThrow(/no usable answer/);
+    const nothing = mockFetch({ json: { success: true, results: [], errors: [] } });
+    expect(await run(webSearch({ apiKey: 'k', fetch: nothing.fetch }), { query: 'x' })).toEqual({ query: 'x', results: [] });
+  });
+
   it('a network failure becomes a ClawifiError', async () => {
     const fetch = (async () => {
       throw new TypeError('fetch failed');
@@ -188,6 +246,11 @@ describe('extract', () => {
     const { fetch, calls } = mockFetch({ json: {} });
     await expect(run(extract({ fetch }), { url: 'https://example.com/', preset: 'article' })).rejects.toThrow(/\/extract needs a Clawifi API key/);
     expect(calls).toHaveLength(0);
+  });
+
+  it('a failed extraction is an error, not an empty and valid answer', async () => {
+    const { fetch } = mockFetch({ json: { success: false, data: {}, errors: [{ code: 'blocked', message: 'The site blocked the request' }] } });
+    await expect(run(extract({ apiKey: 'k', fetch }), { url: 'https://example.com/', preset: 'article' })).rejects.toThrow(/extraction from https:\/\/example.com\/ failed: The site blocked/);
   });
 
   it('refuses a field name the API would refuse, before anything is sent', async () => {

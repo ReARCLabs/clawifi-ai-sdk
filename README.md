@@ -14,7 +14,7 @@ Every tool needs a Clawifi API key. A free account has 1,000 credits a month, no
 npm install @clawifi/ai-sdk ai zod
 ```
 
-Works with AI SDK 6 and 7, zod 3.25+ or 4, and Node.js 20.3 or later.
+Works with AI SDK 6 and 7, zod 3.25+ or 4, and Node.js 20.3 or later. AI SDK 7 itself asks for Node.js 22 or later.
 
 ## Usage
 
@@ -78,6 +78,8 @@ Every tool takes these:
 `contentStatus` is `ok`, `thin`, `blocked`, `needs_javascript` or `not_found`.
 
 ## Errors
+
+A rate limit with a wait of up to 10 seconds and a 502 or 503 are tried again, twice at most. Every attempt carries the same `Idempotency-Key`, so a call is billed once. A search that failed is an error, not an empty list: `results: []` means that nothing was found.
 
 A failed call throws a `ClawifiError` with `status`, `code` and `retryAfter` (seconds, on a rate limit). Inside `generateText` the AI SDK hands the message to the model as a tool error, so the model can retry or tell the user what is missing. API keys never appear in error messages.
 

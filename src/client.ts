@@ -4,6 +4,12 @@ export const VERSION: string = typeof __CLAWIFI_AI_SDK_VERSION__ === 'string' ? 
 export const DEFAULT_BASE_URL = 'https://api.clawifi.dev';
 export const SIGNUP_URL = 'https://clawifi.dev/?utm_source=ai-sdk&utm_medium=integration&utm_campaign=ai-sdk-tools';
 
+const PRICING_URL = 'https://clawifi.dev/pricing';
+
+const MAX_RETRIES = 2;
+// a longer wait is left to the caller: the error carries it as retryAfter
+const MAX_WAIT_SECONDS = 10;
+
 const KEY_HINT = `Set CLAWIFI_API_KEY (a free account has 1,000 credits a month: ${SIGNUP_URL}).`;
 
 /** Options shared by every Clawifi tool in this package. */
@@ -70,11 +76,39 @@ export function createClient(options: ClawifiOptions = {}): ClawifiClient {
   return {
     async post(path, body, signal) {
       if (!apiKey) throw new ClawifiError(`${path} needs a Clawifi API key. ${KEY_HINT}`, { status: 401 });
-      const { response, payload } = await send(path, body, { Accept: 'application/json', Authorization: `Bearer ${apiKey}` }, signal);
-      if (!response.ok) throw httpError(response, payload);
-      return payload;
+      // one Idempotency-Key for every attempt: the API runs and bills the call once and answers a repeat with that answer
+      const headers = { Accept: 'application/json', Authorization: `Bearer ${apiKey}`, 'Idempotency-Key': globalThis.crypto.randomUUID() };
+      for (let attempt = 0; ; attempt += 1) {
+        const { response, payload } = await send(path, body, headers, signal);
+        if (response.ok) return payload;
+        const error = httpError(response, payload);
+        const wait = error.retryAfter ?? 0.5 * 2 ** attempt;
+        if (attempt >= MAX_RETRIES || wait > MAX_WAIT_SECONDS || !isTemporary(error)) throw error;
+        await pause(wait * 1000, signal);
+      }
     },
   };
+}
+
+function isTemporary(error: ClawifiError): boolean {
+  if (error.code === 'idempotency_key_in_progress') return true; // an earlier attempt still runs there
+  // a 504 of the API itself (it has a code) means the page took too long, and would again
+  return error.status === 429 || error.status === 502 || error.status === 503 || (error.status === 504 && !error.code);
+}
+
+function pause(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
 }
 
 function env(name: string): string | undefined {
@@ -116,12 +150,20 @@ function httpError(response: Response, payload: Json): ClawifiError {
   const message = typeof error?.message === 'string' ? error.message : typeof payload.detail === 'string' ? payload.detail : response.statusText || 'request failed';
   const header = Number(response.headers.get('Retry-After'));
   const retryAfter = Number.isFinite(header) && header > 0 ? header : typeof details?.retry_after === 'number' ? details.retry_after : undefined;
-  const hint = response.status === 401 || response.status === 402 ? ` ${KEY_HINT}` : retryAfter ? ` Retry after ${retryAfter} s.` : '';
+  const hint = response.status === 401 ? ` ${KEY_HINT}` : response.status === 402 ? ` Add credits or change the plan: ${PRICING_URL}` : retryAfter ? ` Retry after ${retryAfter} s.` : '';
   return new ClawifiError(`Clawifi ${response.status}: ${message}${hint}`, {
     status: response.status,
     code: typeof error?.code === 'string' ? error.code : undefined,
     retryAfter,
   });
+}
+
+/** Throws when a 200 answer says the work failed: an empty result would tell the model that there is nothing to find. */
+export function assertWorked(payload: Json, what: string): void {
+  if (payload.success === true) return;
+  const first = asRecord(read.array(payload.errors)[0]);
+  const reason = read.string(first?.message) ?? read.string(first?.code) ?? 'no usable answer';
+  throw new ClawifiError(`Clawifi ${what} failed: ${reason}`, { code: read.string(first?.code) });
 }
 
 /** Read helpers for the loosely typed API payloads. */
