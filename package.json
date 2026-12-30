@@ -1,6 +1,6 @@
 {
   "name": "@clawifi/ai-sdk",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Clawifi web search, page fetch and structured extraction tools for the Vercel AI SDK. Needs a Clawifi API key (free account).",
   "type": "module",
   "license": "MIT",
